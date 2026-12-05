@@ -1,0 +1,47 @@
+name: render
+on:
+  push:
+    paths: ['jobs/**']
+  workflow_dispatch:
+    inputs:
+      job: {description: 'job folder name (empty = all new)', required: false}
+concurrency: {group: render-${{ github.ref }}, cancel-in-progress: false}
+permissions: {contents: write}
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    outputs: {jobs: ${{ steps.l.outputs.jobs }}}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 2}
+      - id: l
+        run: |
+          if [ -n "${{ inputs.job }}" ]; then J="${{ inputs.job }}";
+          else J=$(git diff --name-only HEAD~1 HEAD -- jobs | cut -d/ -f2 | sort -u); fi
+          echo "jobs=$(printf '%s\n' $J | jq -R . | jq -sc 'map(select(length>0))')" >> $GITHUB_OUTPUT
+  render:
+    needs: list
+    if: needs.list.outputs.jobs != '[]'
+    runs-on: ubuntu-latest
+    strategy: {fail-fast: false, max-parallel: 10, matrix: {job: '${{ fromJson(needs.list.outputs.jobs) }}'}}
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: 'jobs/${{ matrix.job }}'}
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - name: tools
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-noto-color-emoji >/dev/null
+          git clone --depth 1 https://github.com/lemomo-ai/lemo-opuscar.git ~/lemo-opuscar
+          cd ~/lemo-opuscar && npm ci --silent && npx playwright-core install --with-deps chromium
+      - name: render
+        run: |
+          J="$GITHUB_WORKSPACE/jobs/${{ matrix.job }}"
+          cd ~/lemo-opuscar
+          node core/render/video.mjs "$J" --fps 24 --size 1080x1920 --workers 4 --out "$J/video.mp4"
+          sh core/render/mux.sh "$J/video.mp4" "$J/mix.wav" "$GITHUB_WORKSPACE/${{ matrix.job }}.mp4" 24 1
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ matrix.job }}
+          name: ${{ matrix.job }}
+          files: ${{ matrix.job }}.mp4
