@@ -5,12 +5,12 @@ on:
   workflow_dispatch:
     inputs:
       job: {description: 'job folder name (empty = all new)', required: false}
-concurrency: {group: render-${{ github.ref }}, cancel-in-progress: false}
 permissions: {contents: write}
 jobs:
   list:
     runs-on: ubuntu-latest
-    outputs: {jobs: ${{ steps.l.outputs.jobs }}}
+    outputs:
+      jobs: ${{ steps.l.outputs.jobs }}
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 2}
@@ -23,10 +23,15 @@ jobs:
     needs: list
     if: needs.list.outputs.jobs != '[]'
     runs-on: ubuntu-latest
-    strategy: {fail-fast: false, max-parallel: 10, matrix: {job: '${{ fromJson(needs.list.outputs.jobs) }}'}}
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        job: ${{ fromJson(needs.list.outputs.jobs) }}
     steps:
       - uses: actions/checkout@v4
-        with: {sparse-checkout: 'jobs/${{ matrix.job }}'}
+        with:
+          sparse-checkout: jobs/${{ matrix.job }}
       - uses: actions/setup-node@v4
         with: {node-version: 22}
       - name: tools
