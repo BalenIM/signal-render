@@ -11,7 +11,7 @@ await Promise.all(['124px AXC', '66px ITB', '30px JBM'].map(f => document.fonts.
 await document.fonts.ready;
 const load = u => new Promise(ok => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => ok(null); im.src = u; });
 const TOON = {};
-await Promise.all([...new Set(CFG.scenes.flatMap(s => s.sp.map(p => p.a)).filter(Boolean)), 'red_flag'].map(async a => TOON[a] = await load('toons/' + a + '.png')));
+await Promise.all([...new Set(CFG.scenes.flatMap(s => s.sp.map(p => p.a)).filter(Boolean)), 'red_flag', CFG.phone?.a, CFG.arm?.a].filter(Boolean).map(async a => TOON[a] = await load('toons/' + a + '.png')));
 const cv = document.getElementById('ov'), g = cv.getContext('2d');
 const clamp = x => Math.max(0, Math.min(1, x)), seg = (t, a, b) => clamp((t - a) / (b - a)), lerp = (a, b, u) => a + (b - a) * u;
 const eo = x => 1 - Math.pow(1 - clamp(x), 3), eio = x => { x = clamp(x); return x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; };
@@ -26,7 +26,7 @@ WORDS.forEach(([w, line, s, e], i) => {
   if (!cur || cur.line !== line || brk) { cur = { line, words: [], s }; PH.push(cur); }
   cur.words.push({ w: w.replace(/^"|"$/g, ''), s, e, emph: EMPH.has(norm(w)) || /\d/.test(w), red: REDW.has(norm(w)) });
 });
-PH.forEach((p, i) => { p.end = i + 1 < PH.length ? PH[i + 1].s - .05 : DUR; });
+PH.forEach((p, i) => { p.end = i + 1 < PH.length ? PH[i + 1].s - .16 : DUR; });
 const font = wd => wd.emph ? '132px AXC' : '72px ITB', GAP = 22, MAXW = 960;
 for (const p of PH) {
   const rows = [[]]; let ws = 0;
@@ -37,8 +37,8 @@ for (const p of PH) {
 }
 function type(t) {
   for (const p of PH) {
-    if (t < p.s - .05 || t > p.end + .25) continue;
-    const out = seg(t, p.end, p.end + .25);
+    if (t < p.s - .04 || t > p.end + .12) continue;
+    const out = seg(t, p.end, p.end + .12);
     g.save(); g.translate(W / 2, TXY + 5 * Math.sin(t * 1.3) - 60 * eio(out)); g.scale(p.k, p.k); g.translate(0, -p.h / 2);
     for (const row of p.rows) {
       let x = -row.wid / 2;
@@ -121,14 +121,78 @@ const UI = {
     g.restore();
   },
 };
-function screen(p, t, im, w, h) {     // draws p.ui into the phone's screen box (image-local coords)
+function drawUIs(p, t, sw, sh) {
+  p.ui.forEach((u, i) => { if (t < u.t - .02 || (u.end != null && t > u.end + .25)) return;
+    if (p.ui.some((v, j) => j > i && v.bg !== false && t > v.t + .35 && (v.end == null || t < v.end))) return;   // fully covered by a later screen
+    const out = u.end != null ? eio(seg(t, u.end - .03, u.end + .25)) : 0, inn = i && u.slide !== false ? 1 - eo(seg(t, u.t, u.t + .32)) : 0;
+    g.save(); g.globalAlpha = 1 - (u.swipe ? 0 : out); g.translate(-out * sw * (u.swipe ? 1.1 : 0), inn * sh);
+    if (u.bg !== false) { g.fillStyle = u.k === 'sms' || u.k === 'lock' ? '#F7F4EE' : '#FFFFFF'; g.fillRect(0, 0, sw, sh); }
+    UI[u.k](u, t, sw, sh); g.restore(); });
+}
+function screen(p, t, im, w, h) {     // draws p.ui into the phone's screen box (image-local coords); ripples from taps; magnifier
   if (!p.ui) return; const [x0, y0, x1, y1] = p.scr || [.1, .1, .9, .9];
   const sx = -w / 2 + x0 * w, sy = -h / 2 + y0 * h, sw = (x1 - x0) * w, sh = (y1 - y0) * h;
-  g.save(); rr(sx, sy, sw, sh, sw * .06); g.clip(); g.translate(sx, sy);
-  for (const u of p.ui) { if (t < u.t - .02 || (u.end != null && t > u.end + .2)) continue;
-    const out = u.end != null ? eio(seg(t, u.end - .05, u.end + .2)) : 0;
-    g.save(); g.globalAlpha = 1 - out; g.translate(-out * sw * (u.swipe ? 1 : 0), 0); UI[u.k](u, t, sw, sh); g.restore(); }
+  g.save(); rr(sx, sy, sw, sh, sw * .07); g.clip(); g.translate(sx, sy);
+  g.fillStyle = '#F7F4EE'; g.fillRect(0, 0, sw, sh);
+  drawUIs(p, t, sw, sh);
+  for (const tp of (p === CFG.phone ? CFG.taps || [] : [])) { const v = t - tp.t; if (v < 0 || v > .45) continue;   // touch ripple
+    const u = v / .45; g.save(); g.globalAlpha = .35 * (1 - u); g.fillStyle = RED; g.beginPath(); g.arc(tp.at[0] * sw, tp.at[1] * sh, 20 + u * sw * .35, 0, 7); g.fill(); g.restore(); }
+  const m = p.mag; if (m && t > m.t - .05 && t < (m.end ?? 1e9) + .3) {                                             // magnifier over a detail
+    const k = back(seg(t, m.t, m.t + .4)) * (1 - eio(seg(t, m.end ?? 1e9, (m.end ?? 1e9) + .3))), mx = m.at[0] * sw, my = m.at[1] * sh + 6 * Math.sin(t * 3), r = sw * .3 * k;
+    if (r > 2) { g.save(); g.beginPath(); g.arc(mx, my, r, 0, 7); g.clip(); g.fillStyle = '#FFFFFF'; g.fillRect(0, 0, sw, sh);
+      g.translate(mx, my); g.scale(1.9, 1.9); g.translate(-mx, -my); drawUIs(p, t, sw, sh); g.restore();
+      g.save(); g.lineWidth = 12; g.strokeStyle = INK; g.beginPath(); g.arc(mx, my, r, 0, 7); g.stroke(); g.lineWidth = 22; g.lineCap = 'round';
+      g.beginPath(); g.moveTo(mx + r * .72, my + r * .72); g.lineTo(mx + r * 1.25, my + r * 1.25); g.stroke(); g.restore(); }
+  }
+  const gl = g.createLinearGradient(0, 0, sw, sh); gl.addColorStop(0, 'rgba(255,255,255,.10)'); gl.addColorStop(.45, 'rgba(255,255,255,0)'); g.fillStyle = gl; g.fillRect(0, 0, sw, sh);
   g.restore();
+}
+
+// ———— the phone rig (one phone for the whole video) + the POV arm that taps it
+function rig(p, t) {                  // keyframed pose + recoil from taps
+  const s = at(p, t); let dy = 0, dr = 0;
+  for (const tp of (CFG.taps || [])) { const v = t - tp.t; if (v > 0 && v < .5) { const k = Math.exp(-v * 9) * Math.sin(v * 26); dy += 9 * k; dr += .012 * k; } }
+  const intro = p.rise ? 1 - eo(seg(t, 0, .55)) : 0;
+  return { ...s, y: s.y + dy + intro * 260 + 6 * Math.sin(t * 1.4), rot: s.rot + dr + .006 * Math.sin(t * 1.1) };
+}
+function screenPt(p, s, fx, fy) {     // screen fraction -> canvas point
+  const im = TOON[p.a], h = s.w * im.height / im.width, [x0, y0, x1, y1] = p.scr;
+  const lx = -s.w / 2 + (x0 + fx * (x1 - x0)) * s.w, ly = -h / 2 + (y0 + fy * (y1 - y0)) * h, c = Math.cos(s.rot), sn = Math.sin(s.rot);
+  return [s.x + lx * c - ly * sn, s.y + lx * sn + ly * c];
+}
+function drawPhone(t) {
+  const p = CFG.phone; if (!p) return; const im = TOON[p.a]; if (!im) return;
+  const s = rig(p, t); if (s.a <= 0.01) return; const h = s.w * im.height / im.width;
+  g.save(); g.globalAlpha = s.a; g.translate(s.x, s.y); g.rotate(s.rot);
+  g.save(); g.shadowColor = 'rgba(22,22,26,.18)'; g.shadowBlur = 40; g.shadowOffsetY = 24; g.drawImage(im, -s.w / 2, -h / 2, s.w, h); g.restore();
+  screen(p, t, im, s.w, h); g.restore();
+}
+const REST = [W + 420, H + 620];
+function tipAt(tp, t, target) {        // where the fingertip is, and how pressed (0..1)
+  const a0 = tp.t - (tp.lead ?? .42), a1 = tp.t, p1 = tp.t + (tp.hold ?? .14) + (tp.swipe ? .28 : 0), p2 = p1 + (tp.back ?? .5);
+  if (t < a0 || t > p2) return null;
+  const sw = tp.swipe ? tp.swipe * eio(seg(t, tp.t + .06, p1)) : 0, T = [target[0] + sw, target[1]];
+  if (t < a1) { const u = eio(seg(t, a0, a1)), c = [T[0] + 260, T[1] + 40];     // curved approach (quadratic arc)
+    const x = (1 - u) ** 2 * REST[0] + 2 * (1 - u) * u * c[0] + u * u * T[0], y = (1 - u) ** 2 * REST[1] + 2 * (1 - u) * u * c[1] + u * u * T[1];
+    return { x, y, press: seg(t, a1 - .08, a1), near: u }; }
+  if (t < p1) return { x: T[0], y: T[1], press: 1, near: 1 };
+  const u = eio(seg(t, p1, p2)), c = [T[0] + 120, T[1] + 260];
+  return { x: (1 - u) ** 2 * T[0] + 2 * (1 - u) * u * c[0] + u * u * REST[0], y: (1 - u) ** 2 * T[1] + 2 * (1 - u) * u * c[1] + u * u * REST[1], press: 1 - seg(t, p1, p1 + .08), near: 1 - u };
+}
+function drawArm(t) {
+  const A = CFG.arm, P = CFG.phone; if (!A || !P) return; const im = TOON[A.a]; if (!im) return;
+  for (const tp of (CFG.taps || [])) {
+    const target = screenPt(P, rig(P, t), ...tp.at), f = tipAt(tp, t, target); if (!f) continue;
+    const w = A.w ?? 900, h = w * im.height / im.width, [tx, ty] = A.tip ?? [.15, .15];
+    const draw = (q, alpha) => { const sq = 1 - .05 * q.press, rot = -.10 * (1 - q.near) + .03 * q.press;
+      g.save(); g.globalAlpha = alpha; g.translate(q.x, q.y); g.rotate(rot); g.scale(sq, sq); g.drawImage(im, -tx * w, -ty * h, w, h); g.restore(); };
+    const sh = clamp(f.near) * (1 - .5 * f.press);                                          // finger shadow on the glass
+    g.save(); g.globalAlpha = .22 * clamp(f.near); g.fillStyle = INK; g.filter = 'blur(10px)'; g.beginPath();
+    g.ellipse(f.x + 30 * sh + 8, f.y + 40 * sh + 10, 34 - 14 * f.press, 22 - 8 * f.press, .5, 0, 7); g.fill(); g.restore();
+    const p1 = tipAt(tp, t - 1 / 48, target), p2 = tipAt(tp, t - 1 / 24, target);          // motion blur on fast travel only
+    if (p2 && Math.hypot(f.x - p2.x, f.y - p2.y) > 25) { draw(p2, .18); if (p1) draw(p1, .28); }
+    draw(f, 1);
+  }
 }
 
 // ———— props
@@ -140,11 +204,12 @@ function at(p, t) {               // keyframed position, eased between keys
 }
 function shade(x, y, w, a) { g.save(); g.globalAlpha *= a; g.fillStyle = 'rgba(22,22,26,.10)'; g.beginPath(); g.ellipse(x, y, w / 2, w / 12, 0, 0, 7); g.fill(); g.restore(); }
 CFG.scenes.forEach((sc, i) => { sc.end = sc.end ?? (i + 1 < CFG.scenes.length ? CFG.scenes[i + 1].t : DUR + 1); });
-function props(t) {
+function props(t, layer) {
   CFG.scenes.forEach((sc, si) => {
     if (t < sc.t - .1 || t > sc.end + .3) return;
     const out = eio(seg(t, sc.end - .05, sc.end + .25));
     sc.sp.forEach((p, k) => {
+      if ((p.front ? 'front' : 'back') !== layer) return;
       const t0 = p.t ?? sc.t, u = back(seg(t, t0 - .06, t0 + .3)); if (u <= 0) return;
       const im = TOON[p.a]; if (!im) return;
       const s = at(p, t), ph = k * 1.7 + si, fl = p.still ? 0 : 1;
@@ -193,14 +258,24 @@ function flags(t) {
 }
 
 const HITS = CFG.hits || [];
-function camera(t) { let dx = 4 * Math.sin(t * .9), dy = 3 * Math.sin(t * 1.3), z = 1 + .012 * Math.sin(t * .45);
+const GR = []; for (let k = 0; k < 6; k++) { const c = document.createElement('canvas'); c.width = 540; c.height = 960; const cg = c.getContext('2d'), id = cg.createImageData(540, 960); let seed = 1234 + k * 999;
+  for (let q = 0; q < id.data.length; q += 4) { seed = (seed * 16807) % 2147483647; const v = 128 + ((seed / 2147483647) - .5) * 60; id.data[q] = id.data[q + 1] = id.data[q + 2] = v; id.data[q + 3] = 255; }
+  cg.putImageData(id, 0, 0); GR.push(c); }
+function finish(t) {
+  const vg = g.createRadialGradient(W / 2, H / 2, H * .35, W / 2, H / 2, H * .75); vg.addColorStop(0, 'rgba(22,22,26,0)'); vg.addColorStop(1, 'rgba(22,22,26,.16)'); g.fillStyle = vg; g.fillRect(0, 0, W, H);
+  for (const [a, b] of (CFG.tint || [])) { const k = seg(t, a, a + .25) * (1 - seg(t, b, b + .4)); if (k > 0) { g.fillStyle = `rgba(232,32,42,${.07 * k})`; g.fillRect(0, 0, W, H); } }
+  g.save(); g.globalCompositeOperation = 'overlay'; g.globalAlpha = .07; g.drawImage(GR[Math.floor(t * 12) % GR.length], 0, 0, W, H); g.restore();
+}
+function camera(t) { let dx = 4 * Math.sin(t * .9), dy = 3 * Math.sin(t * 1.3), z = 1 + .045 * eio(t / DUR) + .008 * Math.sin(t * .45);
+  for (const h of HITS) { const u = t - h; if (u > 0 && u < .6) z += .018 * Math.sin(Math.PI * Math.min(1, u / .6)) * (1 - u / .6 * .5); }
   for (const h of HITS) { const u = t - h; if (u > 0 && u < .28) { const k = 1 - u / .28; dx += 7 * k * Math.sin(u * 70); dy += 5 * k * Math.cos(u * 63); } }
   return { dx, dy, z }; }
 window.DUR = DUR;
 window.render = t => {
   window.__t = t; const c = camera(t);
   g.save(); g.translate(W / 2 + c.dx, H / 2 + c.dy); g.scale(c.z, c.z); g.translate(-W / 2, -H / 2);
-  paper(t); props(t); type(t); g.restore(); flags(t); brand();
+  paper(t); props(t, 'back'); drawPhone(t); props(t, 'front'); drawArm(t); g.restore();
+  g.save(); g.translate(0, 0); type(t); g.restore(); flags(t); finish(t); brand();
 };
 window.TEXTS = t => { window.render(t); return []; };
 window.EV = [];
