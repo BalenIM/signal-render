@@ -4,14 +4,14 @@
 //   corner:   the Red Flag counter.  No film strip, no bottom captions, no end card.
 // Inputs: words.js (WORDS [w,line,s,e], DUR), cfg.js (CFG {emph, red, flags:[t], hits:[t], scenes:[{t, end?, sp:[obj]}]})
 //   obj = {a:'png name', t:in time, x,y,w, rot?, flip?, k:[[t,{x,y,w,rot,a}],...] keyframes, ui:[{k:'sms'|'form'|'page'|'order'|'lock', t, end?, ...}], scr:[x0,y0,x1,y1] screen box (fractions), ghost:t, shake:[t]}
-const W = 1080, H = 1920, TXY = 470;
+const W = 1080, H = 1920, TXY = 330, BAND = 520;   // text lives in 160..BAND; graphics are pushed below BAND
 const BG = '#F4F0E8', INK = '#16161A', RED = '#E8202A', SOFT = '#E4DED2', GREY = '#9A958C';
 const WORDS = window.WORDS, DUR = window.DUR, CFG = window.CFG;
 await Promise.all(['124px AXC', '66px ITB', '30px JBM'].map(f => document.fonts.load(f)));
 await document.fonts.ready;
 const load = u => new Promise(ok => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => ok(null); im.src = u; });
 const TOON = {};
-await Promise.all([...new Set(CFG.scenes.flatMap(s => s.sp.map(p => p.a)).filter(Boolean)), 'red_flag', CFG.phone?.a, CFG.arm?.a].filter(Boolean).map(async a => TOON[a] = await load('toons/' + a + '.png')));
+await Promise.all([...new Set(CFG.scenes.flatMap(s => s.sp.map(p => p.a)).filter(Boolean)), 'red_flag', CFG.phone?.a, CFG.arm?.a, ...(CFG.phone?.ui || []).flatMap(u => (u.items || []).map(i => i.a))].filter(Boolean).map(async a => TOON[a] = await load('toons/' + a + '.png')));
 const cv = document.getElementById('ov'), g = cv.getContext('2d');
 const clamp = x => Math.max(0, Math.min(1, x)), seg = (t, a, b) => clamp((t - a) / (b - a)), lerp = (a, b, u) => a + (b - a) * u;
 const eo = x => 1 - Math.pow(1 - clamp(x), 3), eio = x => { x = clamp(x); return x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; };
@@ -33,7 +33,7 @@ for (const p of PH) {
   for (const wd of p.words) { g.font = font(wd); wd.w0 = g.measureText(wd.w).width;
     if (ws + wd.w0 > MAXW && rows.at(-1).length) { rows.push([]); ws = 0; } rows.at(-1).push(wd); ws += wd.w0 + GAP; }
   let y = 0; p.rows = rows.map(r => { const h = Math.max(...r.map(wd => wd.emph ? 132 : 72)); y += h; const row = { r, base: y, wid: r.reduce((a, wd) => a + wd.w0, 0) + GAP * (r.length - 1) }; y += 14; return row; });
-  p.h = y; p.k = Math.min(1, 360 / p.h);
+  p.h = y; p.k = Math.min(1, 300 / p.h);
 }
 function type(t) {
   for (const p of PH) {
@@ -61,7 +61,62 @@ function txt(s, x, y, size, col = INK, f = 'ITB', al = 'left') { g.font = `${siz
 function wrap(s, x, y, maxw, size, col, f = 'ITB', lh = 1.25) { g.font = `${size}px ${f}`; const ws = s.split(' '); let line = '', yy = y;
   for (const w of ws) { const tst = line ? line + ' ' + w : w; if (g.measureText(tst).width > maxw && line) { txt(line, x, yy, size, col, f); line = w; yy += size * lh; } else line = tst; }
   if (line) txt(line, x, yy, size, col, f); return yy; }
+const mmss = v => { v = Math.max(0, Math.ceil(v)); return String(Math.floor(v / 60)).padStart(2, '0') + ':' + String(v % 60).padStart(2, '0'); };
+function item(it, t, sw, sh, y) {    // one row of a generic app screen; returns its height
+  const P = sw * .07, IW = sw - 2 * P, ap = eo(seg(t, it.t, it.t + .25)); if (ap <= 0) return 0;
+  const hl = it.hl != null ? eo(seg(t, it.hl, it.hl + .3)) : 0; let h = 0;
+  g.save(); g.globalAlpha *= ap; g.translate(0, (1 - ap) * 30);
+  const fs = sw * (it.size ?? .055);
+  switch (it.k) {
+    case 'text': h = fs * 1.5; wrap(it.s, P, y + fs, IW, fs, it.col === 'red' ? RED : it.col === 'grey' ? GREY : INK, it.bold ? 'AXC' : 'ITB'); h = fs * 1.35 * Math.max(1, Math.ceil(g.measureText(it.s).width / IW)) + fs * .3; break;
+    case 'title': h = sw * .12; txt(it.s, P, y + sw * .08, sw * .085, INK, 'AXC'); break;
+    case 'img': { const im = TOON[it.a]; const ih = sw * (it.h ?? .35); if (im) { const iw = Math.min(IW, ih * im.width / im.height); g.drawImage(im, sw / 2 - iw / 2, y, iw, ih); } h = ih + sw * .03; break; }
+    case 'field': h = sw * .2; txt(it.label || '', P, y + sw * .05, sw * .042, GREY, 'ITB'); rr(P, y + sw * .07, IW, sw * .11, 14); g.lineWidth = 4; g.strokeStyle = hl ? RED : INK; g.stroke();
+      if (it.v) { const n = it.vt != null ? Math.floor(it.v.length * seg(t, it.vt, it.vt + it.v.length * .04)) : it.v.length; txt(it.v.slice(0, n), P + 20, y + sw * .145, sw * .05, INK, 'ITB'); } break;
+    case 'row': h = sw * .11; txt(it.l, P, y + sw * .07, sw * .048, GREY, 'ITB'); txt(it.r, sw - P, y + sw * .07, sw * .05, hl ? RED : INK, 'ITB', 'right');
+      g.fillStyle = SOFT; g.fillRect(P, y + sw * .1, IW, 3); break;
+    case 'button': { h = sw * .17; const pr = it.press != null && t > it.press ? Math.exp(-(t - it.press) * 10) : 0, sc = 1 - .06 * Math.sin(Math.min(1, (t - (it.press ?? 1e9)) * 8) * Math.PI) * (t > (it.press ?? 1e9) ? 1 : 0);
+      g.save(); g.translate(sw / 2, y + sw * .07); g.scale(sc, sc); rr(-IW / 2, -sw * .06, IW, sw * .12, 22); g.fillStyle = it.col === 'green' ? '#1F8A4C' : it.col === 'ink' ? INK : RED; g.fill();
+      txt(it.s, 0, sw * .025, sw * .06, '#FFFFFF', 'AXC', 'center'); g.restore(); break; }
+    case 'check': { h = sw * .14; const on = it.flip != null && t > it.flip ? !it.on : it.on, b = sw * .08;
+      rr(P, y + sw * .03, b, b, 10); g.lineWidth = 5; g.strokeStyle = hl ? RED : INK; g.stroke();
+      if (hl) { g.save(); g.globalAlpha *= .25 * hl * (.6 + .4 * Math.sin(t * 9)); g.fillStyle = RED; rr(P - 10, y + sw * .03 - 10, b + 20, b + 20, 14); g.fill(); g.restore(); }
+      if (on) { g.lineWidth = 7; g.strokeStyle = hl ? RED : INK; g.beginPath(); g.moveTo(P + b * .2, y + sw * .03 + b * .5); g.lineTo(P + b * .42, y + sw * .03 + b * .75); g.lineTo(P + b * .82, y + sw * .03 + b * .22); g.stroke(); }
+      txt(it.s, P + b + 24, y + sw * .095, sw * .048, INK, 'ITB'); if (it.r) txt(it.r, sw - P, y + sw * .095, sw * .05, hl ? RED : INK, 'ITB', 'right'); break; }
+    case 'price': { h = sw * .16; const sw2 = it.at != null ? eo(seg(t, it.at, it.at + .3)) : 0; txt(it.l || 'Total', P, y + sw * .1, sw * .055, GREY, 'ITB');
+      g.save(); g.globalAlpha *= 1 - sw2; txt(it.s0, sw - P, y + sw * .1, sw * .08, INK, 'AXC', 'right'); g.restore();
+      if (sw2) { g.save(); g.globalAlpha *= sw2; g.translate(0, (1 - sw2) * -30); txt(it.s1, sw - P, y + sw * .1, sw * .08, RED, 'AXC', 'right'); g.restore(); } break; }
+    case 'timer': { h = sw * .42; let v = (it.v0 ?? 600) - (t - it.t) * (it.speed ?? 1); if (it.reset != null && t > it.reset) v = (it.v1 ?? 600) - (t - it.reset) * (it.speed ?? 1);
+      if (it.zero != null && t > it.zero && (it.reset == null || t < it.reset)) v = 0;
+      const pulse = it.reset != null ? Math.exp(-Math.max(0, t - it.reset) * 6) * (t > it.reset ? 1 : 0) : 0;
+      g.save(); g.translate(sw / 2, y + sw * .2); g.scale(1 + .12 * pulse, 1 + .12 * pulse); txt(mmss(v), 0, sw * .1, sw * .3, RED, 'AXC', 'center'); g.restore(); break; }
+    case 'bar': { h = sw * .1; const f = it.at != null ? lerp(it.f0 ?? .2, it.f1 ?? .8, eo(seg(t, it.at, it.at + .5))) : (it.f0 ?? .5);
+      g.fillStyle = SOFT; g.fillRect(P, y + sw * .04, IW, 14); g.fillStyle = it.col === 'green' ? '#1F8A4C' : RED; g.fillRect(P, y + sw * .04, IW * f, 14); break; }
+    case 'gap': h = sw * (it.h ?? .05); break;
+  }
+  if (hl && it.k !== 'check' && it.k !== 'field') { g.save(); g.globalAlpha *= hl; rr(P - 12, y - 6, IW + 24, h + 6, 16); g.lineWidth = 6; g.strokeStyle = RED; g.stroke(); g.restore(); }
+  g.restore(); return h;
+}
 const UI = {
+  app(u, t, sw, sh) {          // generic screen: optional address bar (u.url, red after u.bad), then items stacked top-down
+    let y = 0;
+    if (u.url != null) { g.fillStyle = '#ECE8E0'; g.fillRect(0, 0, sw, sw * .14); const bad = u.bad != null ? eo(seg(t, u.bad, u.bad + .3)) : 0;
+      rr(sw * .05, sw * .035, sw * .9, sw * .075, 18); g.fillStyle = '#FFFFFF'; g.fill(); if (bad) { g.lineWidth = 5; g.strokeStyle = RED; g.stroke(); }
+      txt(u.url, sw * .09, sw * .088, sw * .042, bad ? RED : GREY, 'JBM'); y = sw * .16; }
+    if (u.head) { g.fillStyle = u.headCol || INK; g.fillRect(0, y, sw, sw * .14); txt(u.head, sw * .07, y + sw * .095, sw * .06, '#FFFFFF', 'AXC'); y += sw * .17; }
+    const sc = u.scroll != null ? eio(seg(t, u.scroll, u.scroll + .6)) * (u.by ?? sh * .3) : 0; g.save(); g.translate(0, -sc);
+    for (const it of (u.items || [])) y += item({ ...it, t: it.t ?? u.t }, t, sw, sh, y);
+    g.restore();
+  },
+  call(u, t, sw, sh) {         // incoming / ongoing call: caller name, timer, red + green buttons
+    g.fillStyle = '#1E1E24'; g.fillRect(0, 0, sw, sh);
+    g.fillStyle = '#3A3A44'; g.beginPath(); g.arc(sw / 2, sh * .25, sw * .16, 0, 7); g.fill();
+    txt(u.name || 'Unknown', sw / 2, sh * .45, sw * .085, '#FFFFFF', 'AXC', 'center');
+    txt(u.ans != null && t > u.ans ? mmss(t - u.ans) : (u.sub || 'incoming call…'), sw / 2, sh * .5, sw * .05, '#B8B4AC', 'ITB', 'center');
+    const ring = u.ans == null || t < u.ans ? .5 + .5 * Math.sin(t * 10) : 0;
+    g.fillStyle = RED; g.beginPath(); g.arc(sw * .28, sh * .82, sw * .1, 0, 7); g.fill();
+    g.fillStyle = '#1F8A4C'; g.beginPath(); g.arc(sw * .72, sh * .82, sw * (.1 + .015 * ring), 0, 7); g.fill();
+  },
   sms(u, t, sw, sh) {          // a text message bubble; u.link underlines in red at u.hl
     const k = back(seg(t, u.t, u.t + .3)), bw = sw * .84, x = sw * .08, y = sh * (u.y ?? .2);
     g.save(); g.translate(x, y + (1 - k) * 40); g.globalAlpha *= clamp(k * 1.5);
@@ -162,7 +217,7 @@ function screenPt(p, s, fx, fy) {     // screen fraction -> canvas point
 }
 function drawPhone(t) {
   const p = CFG.phone; if (!p) return; const im = TOON[p.a]; if (!im) return;
-  const s = rig(p, t); if (s.a <= 0.01) return; const h = s.w * im.height / im.width;
+  const s = rig(p, t); if (s.a <= 0.01) return; const h = s.w * im.height / im.width; s.y = Math.max(s.y, BAND + 40 + h / 2 - (p.topPad ?? 0) * h);
   g.save(); g.globalAlpha = s.a; g.translate(s.x, s.y); g.rotate(s.rot);
   g.save(); g.shadowColor = 'rgba(22,22,26,.18)'; g.shadowBlur = 40; g.shadowOffsetY = 24; g.drawImage(im, -s.w / 2, -h / 2, s.w, h); g.restore();
   screen(p, t, im, s.w, h); g.restore();
@@ -179,9 +234,14 @@ function tipAt(tp, t, target) {        // where the fingertip is, and how presse
   const u = eio(seg(t, p1, p2)), c = [T[0] + 120, T[1] + 260];
   return { x: (1 - u) ** 2 * T[0] + 2 * (1 - u) * u * c[0] + u * u * REST[0], y: (1 - u) ** 2 * T[1] + 2 * (1 - u) * u * c[1] + u * u * REST[1], press: 1 - seg(t, p1, p1 + .08), near: 1 - u };
 }
+function cursor(x, y, press) { g.save(); g.translate(x, y); g.scale(1 - .12 * press, 1 - .12 * press); g.beginPath(); g.moveTo(0, 0); g.lineTo(0, 64); g.lineTo(16, 50); g.lineTo(28, 76); g.lineTo(40, 70); g.lineTo(28, 46); g.lineTo(48, 44); g.closePath();
+  g.fillStyle = '#FFFFFF'; g.fill(); g.lineWidth = 5; g.strokeStyle = INK; g.stroke(); g.restore(); }
 function drawArm(t) {
-  const A = CFG.arm, P = CFG.phone; if (!A || !P) return; const im = TOON[A.a]; if (!im) return;
+  const A = CFG.arm, P = CFG.phone; if (!P) return; const im = A ? TOON[A.a] : null;
   for (const tp of (CFG.taps || [])) {
+    if (tp.mode === 'cursor' || !im) { const target = screenPt(P, rig(P, t), ...tp.at), f = tipAt({ ...tp, lead: tp.lead ?? .55 }, t, target); if (!f) continue;
+      const v = t - tp.t; if (v > 0 && v < .4) { g.save(); g.globalAlpha = .5 * (1 - v / .4); g.lineWidth = 6; g.strokeStyle = RED; g.beginPath(); g.arc(target[0], target[1], 14 + v * 120, 0, 7); g.stroke(); g.restore(); }
+      cursor(f.x, f.y, f.press); continue; }
     const target = screenPt(P, rig(P, t), ...tp.at), f = tipAt(tp, t, target); if (!f) continue;
     const w = A.w ?? 900, h = w * im.height / im.width, [tx, ty] = A.tip ?? [.15, .15];
     const draw = (q, alpha) => { const sq = 1 - .05 * q.press, rot = -.10 * (1 - q.near) + .03 * q.press;
@@ -212,12 +272,18 @@ function props(t, layer) {
       if ((p.front ? 'front' : 'back') !== layer) return;
       const t0 = p.t ?? sc.t, u = back(seg(t, t0 - .06, t0 + .3)); if (u <= 0) return;
       const im = TOON[p.a]; if (!im) return;
+      if (im.height / im.width > 1.4) {                 // a tall set plate is never a boxed picture: full-bleed, soft, behind everything
+        const a = (1 - out) * eo(seg(t, t0 - .1, t0 + .4)), cz = Math.max(W / im.width, H / im.height) * (1.04 + .03 * seg(t, sc.t, sc.end));
+        g.save(); g.globalAlpha = a * (p.bgA ?? .55); g.drawImage(im, W / 2 - im.width * cz / 2, H / 2 - im.height * cz / 2, im.width * cz, im.height * cz);
+        const fd = g.createLinearGradient(0, 0, 0, H); fd.addColorStop(0, 'rgba(244,240,232,1)'); fd.addColorStop(.32, 'rgba(244,240,232,.85)'); fd.addColorStop(.6, 'rgba(244,240,232,.25)'); fd.addColorStop(1, 'rgba(244,240,232,.4)');
+        g.globalAlpha = a; g.fillStyle = fd; g.fillRect(0, 0, W, H); g.restore(); return; }
       const s = at(p, t), ph = k * 1.7 + si, fl = p.still ? 0 : 1;
       let dx = 0; for (const st of (p.shake || [])) { const v = t - st; if (v > 0 && v < .45) dx += 16 * (1 - v / .45) * Math.sin(v * 70); }
       const hit = t > t0 ? Math.max(0, 1 - (t - t0) / .25) : 0, sq = 1 + .06 * hit * Math.sin((t - t0) * 60);
       const ghost = p.ghost != null ? eo(seg(t, p.ghost, p.ghost + .5)) : 0;
-      const x = s.x + dx + out * (k % 2 ? 1 : -1) * 140, y = s.y + fl * 9 * Math.sin(t * 2 + ph) - out * 50;
       const w = s.w * u * (1 - .35 * out), h = w * im.height / im.width;
+      const yMin = BAND + 30 + h * (.5 - (p.topPad ?? .08));
+      const x = s.x + dx + out * (k % 2 ? 1 : -1) * 140, y = Math.max(yMin, s.y) + fl * 9 * Math.sin(t * 2 + ph) - out * 50;
       const a = (1 - out) * s.a;
       if (!p.noShade) shade(x, y + h * .47, w * .75, a * (1 - ghost));
       g.save(); g.globalAlpha = a * (1 - .8 * ghost); g.translate(x, y); g.rotate(s.rot + fl * .03 * Math.sin(t * 1.5 + ph) + (1 - u) * .2 * (k % 2 ? 1 : -1));
@@ -261,6 +327,44 @@ const HITS = CFG.hits || [];
 const GR = []; for (let k = 0; k < 6; k++) { const c = document.createElement('canvas'); c.width = 540; c.height = 960; const cg = c.getContext('2d'), id = cg.createImageData(540, 960); let seed = 1234 + k * 999;
   for (let q = 0; q < id.data.length; q += 4) { seed = (seed * 16807) % 2147483647; const v = 128 + ((seed / 2147483647) - .5) * 60; id.data[q] = id.data[q + 1] = id.data[q + 2] = v; id.data[q + 3] = 255; }
   cg.putImageData(id, 0, 0); GR.push(c); }
+// ———— key-term takeover: a red disc bursts from the centre, the term's letters drop in on springs, a one-line meaning types under it
+const TERMS = (CFG.terms || []).map(m => ({ ...m, d: m.d ?? 1.9, W: m.w.toUpperCase() }));
+const inTerm = t => TERMS.find(m => t > m.t - .05 && t < m.t + m.d + .35);
+function term(t) {
+  const m = inTerm(t); if (!m) return; const v = t - m.t, out = eio(seg(t, m.t + m.d, m.t + m.d + .35));
+  const R = Math.hypot(W, H) * .62 * eo(seg(v, 0, .38)) * (1 - out);
+  g.save(); g.fillStyle = RED; g.beginPath(); g.arc(W / 2, H * .5, R, 0, 7); g.fill();
+  g.globalAlpha = (1 - out) * .25; g.strokeStyle = '#FFFFFF'; g.lineWidth = 6; g.setLineDash([30, 26]); g.lineDashOffset = -v * 120;
+  g.beginPath(); g.arc(W / 2, H * .5, 380 + 20 * Math.sin(v * 3), 0, 7); g.stroke(); g.setLineDash([]); g.globalAlpha = 1;
+  let fs = 240; g.font = fs + 'px AXC'; while (g.measureText(m.W).width > 960 && fs > 90) { fs -= 8; g.font = fs + 'px AXC'; }
+  const tw = g.measureText(m.W).width; let x = W / 2 - tw / 2;
+  [...m.W].forEach((ch, i) => { const cw = g.measureText(ch).width, u = back(seg(v, .18 + i * .045, .5 + i * .045));
+    if (u > 0) { g.save(); g.globalAlpha = clamp(u * 2) * (1 - out); g.translate(x + cw / 2, H * .5 + 60 - (1 - u) * 260 - out * 120); g.rotate((1 - u) * (i % 2 ? .3 : -.3));
+      g.fillStyle = '#FFFFFF'; g.textAlign = 'center'; g.fillText(ch, 0, 0); g.restore(); }
+    x += cw; });
+  const land = .5 + m.W.length * .045, b = seg(v, land, land + .3);                    // underline swipe + spark lines when the last letter lands
+  g.globalAlpha = 1 - out; g.fillStyle = INK; g.fillRect(W / 2 - tw / 2, H * .5 + 95, tw * eo(b), 16);
+  if (b > 0 && b < 1) { g.strokeStyle = '#FFFFFF'; g.lineWidth = 8; g.lineCap = 'round';
+    for (let k = 0; k < 10; k++) { const a = k / 10 * 6.283, r0 = 300 + 260 * eo(b), r1 = r0 + 80 * (1 - b);
+      g.beginPath(); g.moveTo(W / 2 + Math.cos(a) * r0 * 1.4, H * .5 + Math.sin(a) * r0); g.lineTo(W / 2 + Math.cos(a) * r1 * 1.4, H * .5 + Math.sin(a) * r1); g.stroke(); } }
+  if (m.sub) { const n = Math.floor(m.sub.length * seg(v, land + .1, land + .1 + m.sub.length * .025));
+    g.font = '58px ITB'; g.fillStyle = '#FFFFFF'; g.textAlign = 'center'; g.fillText(m.sub.slice(0, n), W / 2, H * .5 + 210); }
+  g.restore();
+}
+// ———— the Signal brand sting (same in every video, ~0.9 s, synced to library/brand/signal_sting.wav)
+function sting(t) {
+  if (CFG.brand == null) return; const v = t - CFG.brand; if (v < 0 || v > .95) return;
+  const Y = H * .5, band = 340 * eio(seg(v, 0, .18)) * (1 - eio(seg(v, .7, .92)));
+  g.save(); g.fillStyle = INK; g.globalAlpha = .94; g.fillRect(0, Y - band / 2, W, band); g.globalAlpha = 1;   // ink band opens across the middle
+  const head = W * 1.15 * eo(seg(v, .05, .55)), pts = [[0, 0], [380, 0], [430, 0], [470, -110], [520, 120], [560, -40], [600, 0], [W, 0]];
+  g.beginPath(); g.rect(0, Y - band / 2, Math.min(head, W), band); g.clip();
+  g.lineWidth = 12; g.lineJoin = g.lineCap = 'round'; g.strokeStyle = RED; g.shadowColor = RED; g.shadowBlur = 30;   // the heartbeat line draws itself
+  g.beginPath(); pts.forEach(([x, y], i) => i ? g.lineTo(x, Y + y) : g.moveTo(x, Y + y)); g.stroke(); g.shadowBlur = 0;
+  const wm = back(seg(v, .3, .55)) * (1 - eio(seg(v, .7, .9)));                                                       // wordmark pops on the beat
+  if (wm > 0) { g.globalAlpha = clamp(wm * 1.5); g.font = '120px AXC'; g.textAlign = 'center'; g.fillStyle = '#FFFFFF';
+    g.save(); g.translate(W / 2 + 170, Y + 44); g.scale(.7 + .3 * wm, .7 + .3 * wm); g.fillText('SIGNAL', 0, 0); g.restore(); }
+  g.restore();
+}
 function finish(t) {
   const vg = g.createRadialGradient(W / 2, H / 2, H * .35, W / 2, H / 2, H * .75); vg.addColorStop(0, 'rgba(22,22,26,0)'); vg.addColorStop(1, 'rgba(22,22,26,.16)'); g.fillStyle = vg; g.fillRect(0, 0, W, H);
   for (const [a, b] of (CFG.tint || [])) { const k = seg(t, a, a + .25) * (1 - seg(t, b, b + .4)); if (k > 0) { g.fillStyle = `rgba(232,32,42,${.07 * k})`; g.fillRect(0, 0, W, H); } }
@@ -275,7 +379,7 @@ window.render = t => {
   window.__t = t; const c = camera(t);
   g.save(); g.translate(W / 2 + c.dx, H / 2 + c.dy); g.scale(c.z, c.z); g.translate(-W / 2, -H / 2);
   paper(t); props(t, 'back'); drawPhone(t); props(t, 'front'); drawArm(t); g.restore();
-  g.save(); g.translate(0, 0); type(t); g.restore(); flags(t); finish(t); brand();
+  if (!inTerm(t)) type(t); term(t); flags(t); sting(t); finish(t); brand();
 };
 window.TEXTS = t => { window.render(t); return []; };
 window.EV = [];
