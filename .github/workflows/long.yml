@@ -1,0 +1,48 @@
+name: long
+run-name: ${{ inputs.name }}
+on:
+  workflow_dispatch:
+    inputs:
+      name: {required: true}
+      dur: {required: true}
+      pieces: {required: true}
+permissions: {contents: write}
+env: {GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}', NAME: '${{ inputs.name }}', DUR: '${{ inputs.dur }}', N: '${{ inputs.pieces }}'}
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    outputs: {m: '${{ steps.l.outputs.m }}'}
+    steps:
+      - id: l
+        run: python3 -c "import os,json;print('m='+json.dumps(list(range(int(os.environ['N'])))))" >> $GITHUB_OUTPUT
+  piece:
+    needs: list
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy: {fail-fast: false, matrix: {i: '${{ fromJson(needs.list.outputs.m) }}'}}
+    env: {I: '${{ matrix.i }}'}
+    steps:
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          git clone -q --depth 1 https://github.com/lemomo-ai/lemo-opuscar.git ~/lemo-opuscar
+          cd ~/lemo-opuscar && npm ci --silent && npx playwright-core install --with-deps chromium >/dev/null
+      - run: |
+          mkdir page && gh release download "$NAME" -p "$NAME.tar" && tar xf "$NAME.tar" -C page
+          Q=$(python3 -c "import os,math;d=float(os.environ['DUR']);n=int(os.environ['N']);i=int(os.environ['I']);f=24;T=round(d*f);p=math.ceil(T/n);print(f'a={i*p/f:.6f}&b={min(T,(i+1)*p)/f:.6f}')")
+          echo "$Q"; P="$PWD"; cd ~/lemo-opuscar
+          for k in 1 2; do node core/render/video.mjs "$P/page" --fps 24 --size 1920x1080 --workers 4 --q "$Q" --out "$P/$(printf %03d $I).mp4" && break; done
+      - uses: actions/upload-artifact@v4
+        with: {name: 'p${{ matrix.i }}', path: '*.mp4', if-no-files-found: error, retention-days: 2}
+  join:
+    needs: piece
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {path: in, merge-multiple: true}
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          test $(ls in/*.mp4 | wc -l) = "$N"; for f in $(ls in/*.mp4 | sort); do echo "file '$f'"; done > l.txt
+          ffmpeg -v error -f concat -safe 0 -i l.txt -c copy video.mp4; ffprobe -v error -show_entries format=duration,size -of csv=p=0 video.mp4
+          gh release upload "$NAME" video.mp4 --clobber
