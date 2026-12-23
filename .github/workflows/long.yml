@@ -22,17 +22,22 @@ jobs:
     strategy: {fail-fast: false, matrix: {i: '${{ fromJson(needs.list.outputs.m) }}'}}
     env: {I: '${{ matrix.i }}'}
     steps:
-      - uses: actions/setup-node@v4
-        with: {node-version: 22}
+      - uses: actions/checkout@v4
+        with: {repository: lemomo-ai/lemo-opuscar, path: lemo}
+      - id: c
+        uses: actions/cache@v4
+        with: {path: "~/tool", key: tool-v1}
+      - if: steps.c.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/tool; cd lemo; timeout 200 npm ci --silent --ignore-scripts; cp -r node_modules ~/tool/
+          cd ~/tool; npm pack --silent @ffmpeg-installer/linux-x64 >/dev/null && tar xzf ffmpeg-installer-linux-x64-*.tgz && cp package/ffmpeg . && chmod +x ffmpeg && rm -rf package *.tgz; ./ffmpeg -version | head -1
       - run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
-          git clone -q --depth 1 https://github.com/lemomo-ai/lemo-opuscar.git ~/lemo-opuscar
-          cd ~/lemo-opuscar && npm ci --silent && npx playwright-core install --with-deps chromium >/dev/null
+          cp -r ~/tool/node_modules lemo/; echo "$HOME/tool" >> $GITHUB_PATH; mv lemo ~/lemo-opuscar; google-chrome --version
       - run: |
           mkdir page && gh release download "$NAME" -p "$NAME.tar" && tar xf "$NAME.tar" -C page
           Q=$(python3 -c "import os,math;d=float(os.environ['DUR']);n=int(os.environ['N']);i=int(os.environ['I']);f=24;T=round(d*f);p=math.ceil(T/n);print(f'a={i*p/f:.6f}&b={min(T,(i+1)*p)/f:.6f}')")
           echo "$Q"; P="$PWD"; cd ~/lemo-opuscar
-          for k in 1 2; do node core/render/video.mjs "$P/page" --fps 24 --size 1920x1080 --workers 4 --q "$Q" --out "$P/$(printf %03d $I).mp4" && break; done
+          for k in 1 2; do PLAYWRIGHT_CHROME=/usr/bin/google-chrome node core/render/video.mjs "$P/page" --fps 24 --size 1920x1080 --workers 4 --q "$Q" --out "$P/$(printf %03d $I).mp4" && break; done
       - uses: actions/upload-artifact@v4
         with: {name: 'p${{ matrix.i }}', path: '*.mp4', if-no-files-found: error, retention-days: 2}
   join:
@@ -41,8 +46,10 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with: {path: in, merge-multiple: true}
+      - uses: actions/cache@v4
+        with: {path: "~/tool", key: tool-v1, fail-on-cache-miss: true}
       - run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          PATH="$HOME/tool:$PATH"
           test $(ls in/*.mp4 | wc -l) = "$N"; for f in $(ls in/*.mp4 | sort); do echo "file '$f'"; done > l.txt
-          ffmpeg -v error -f concat -safe 0 -i l.txt -c copy video.mp4; ffprobe -v error -show_entries format=duration,size -of csv=p=0 video.mp4
+          ffmpeg -v error -f concat -safe 0 -i l.txt -c copy video.mp4; ls -la video.mp4
           gh release upload "$NAME" video.mp4 --clobber
