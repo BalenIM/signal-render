@@ -6,6 +6,7 @@ on:
       name: {required: true}
       dur: {required: true}
       pieces: {required: true}
+      size: {required: false, default: '1920x1080'}
 permissions: {contents: write}
 env: {GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}', NAME: '${{ inputs.name }}', DUR: '${{ inputs.dur }}', N: '${{ inputs.pieces }}'}
 jobs:
@@ -37,7 +38,7 @@ jobs:
           mkdir page && gh release download "$NAME" -p "$NAME.tar" && tar xf "$NAME.tar" -C page
           Q=$(python3 -c "import os,math;d=float(os.environ['DUR']);n=int(os.environ['N']);i=int(os.environ['I']);f=24;T=round(d*f);p=math.ceil(T/n);print(f'a={i*p/f:.6f}&b={min(T,(i+1)*p)/f:.6f}')")
           echo "$Q"; P="$PWD"; cd ~/lemo-opuscar
-          for k in 1 2; do PLAYWRIGHT_CHROME=/usr/bin/google-chrome node core/render/video.mjs "$P/page" --fps 24 --size 1920x1080 --workers 4 --q "$Q" --out "$P/$(printf %03d $I).mp4" && break; done
+          for k in 1 2; do PLAYWRIGHT_CHROME=/usr/bin/google-chrome node core/render/video.mjs "$P/page" --fps 24 --size '${{ inputs.size }}' --workers 4 --q "$Q" --out "$P/$(printf %03d $I).mp4" && break; done
       - uses: actions/upload-artifact@v4
         with: {name: 'p${{ matrix.i }}', path: '*.mp4', if-no-files-found: error, retention-days: 2}
   join:
